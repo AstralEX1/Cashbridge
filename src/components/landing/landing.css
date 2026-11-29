@@ -218,7 +218,14 @@
   aspect-ratio: 720 / 810;
 }
 .landing-router-video video {
-  aspect-ratio: 592 / 576;
+  aspect-ratio: 1080 / 1050;
+  border-radius: 18px;
+  object-fit: cover;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+.landing-router-video::before {
+  display: none;
 }
 .landing-video-toggle {
   position: absolute;
