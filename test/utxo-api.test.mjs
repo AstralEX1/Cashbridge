@@ -378,6 +378,55 @@ test('Zcash is read from Blockchair in its own shape, and a used-up quota hands 
   assert.equal(fallback.body.data[hashA].transaction.block_id, 3_000_000)
 })
 
+test('ZecBlock answers Zcash when Blockchair is out of quota, in its own shape', async () => {
+  const ZEC = 'https://api.blockchair.com/zcash'
+  const ZB = 'https://api.zecblock.com/v1'
+  const tAddr = 't1Rv4exT7bqhZqi2j7xz8bUHDMxwosrjADU'
+  const quota = () => json({ data: null, context: { code: 402, error: 'Limit exceeded' } }, 402)
+  upstreams({
+    [`${ZEC}/dashboards/transaction/${hashA}`]: quota(),
+    [`${ZEC}/raw/transaction/${hashA}`]: quota(),
+    [`${ZEC}/dashboards/transaction/${hashB}`]: quota(),
+    [`${ZEC}/push/transaction`]: quota(),
+    [`${ZB}/transactions/${hashA}/verbose`]: json({
+      data: {
+        txid: hashA,
+        decoded: {
+          txid: hashA,
+          height: 3_588_844,
+          confirmations: 12,
+          vout: [
+            { value: 0.0015, valueZat: 150_000, n: 0, scriptPubKey: { hex: dogeScript, type: 'pubkeyhash', addresses: [tAddr] } },
+            { value: 0, valueZat: 0, n: 1, scriptPubKey: { hex: memoScript, type: 'nulldata' } }
+          ]
+        }
+      },
+      meta: {}
+    }),
+    [`${ZB}/transactions/${hashA}/raw`]: json({ data: { txid: hashA, hex: 'deadbeef' }, meta: {} }),
+    [`${ZB}/transactions/${hashB}/verbose`]: json({ type: 'https://zecblock.com/docs#error-not-found', status: 404, detail: 'Transaction not found' }, 404),
+    [`https://zec1.trezor.io/api/v2/tx/${hashB}`]: down(),
+    [`${ZB}/transactions/broadcast`]: init => json(JSON.parse(init.body).rawTx === '0400' ? { data: { txid: hashB }, meta: {} } : {})
+  })
+  const { body } = await call(['zcash', 'dashboards', 'transaction', hashA])
+  assert.deepEqual(body.data[hashA], {
+    transaction: { hash: hashA, block_id: 3_588_844 },
+    outputs: [{ recipient: tAddr, value: 150_000, script_hex: dogeScript }, { value: 0, script_hex: memoScript }]
+  })
+  assert.deepEqual(utxoPayout(body, hashA, { destination: tAddr, depositTxid: deposit, buyAsset: 'ZEC.ZEC' }), { hash: hashA, amount: '150000' })
+  assert.deepEqual((await call(['zcash', 'raw', 'transaction', hashA])).body.data, { [hashA]: { raw_transaction: 'deadbeef' } })
+  assert.deepEqual((await call(['zcash', 'dashboards', 'transaction', hashB])).body.data, {}, 'unknown to ZecBlock, Trezor down')
+  assert.equal((await call(['zcash', 'push', 'transaction'], { method: 'POST', body: JSON.stringify({ data: '0400' }) })).body.data.transaction_hash, hashB)
+
+  // A transaction the node refuses is its verdict, not a reason to ask Trezor.
+  upstreams({
+    [`${ZEC}/push/transaction`]: quota(),
+    [`${ZB}/transactions/broadcast`]: json({ type: 'https://zecblock.com/docs#error-validation-error', status: 400, detail: 'Failed to broadcast transaction' }, 400)
+  })
+  assert.equal((await call(['zcash', 'push', 'transaction'], { method: 'POST', body: JSON.stringify({ data: '0400' }) })).status, 400)
+  assert.ok(!calls.some(c => c.url.includes('trezor')))
+})
+
 test('transaction lookups work on the chains that cannot look up addresses', async () => {
   upstreams({ [`https://zec1.trezor.io/api/v2/tx/${hashA}`]: json({ txid: hashA, blockHeight: 3_000_000, vout: [] }) })
   assert.equal((await call(['zcash', 'dashboards', 'transaction', hashA])).body.data[hashA].transaction.block_id, 3_000_000)
