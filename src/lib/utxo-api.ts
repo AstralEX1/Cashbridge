@@ -252,6 +252,35 @@ function blockchair(slug: string): Explorer {
   }
 }
 
+// ZecBlock (https://zecblock.com/docs), Zcash only and keyless. Transactions come from the node's verbose
+// decoding (`valueZat` in zatoshis, the output script in `scriptPubKey.hex`); an unknown hash is a 404.
+function zecblock(): Explorer {
+  const api = 'https://api.zecblock.com/v1'
+  const noAddresses = () => Promise.reject(new Error(`${api} is not asked for addresses`))
+  return {
+    name: api,
+    balance: noAddresses,
+    coins: noAddresses,
+    async tx(hash) {
+      const tx = (await askJson(`${api}/transactions/${hash}/verbose`))?.data?.decoded
+      if (!tx) return null
+      return {
+        blockId: Number(tx.confirmations) > 0 && typeof tx.height === 'number' && tx.height > 0 ? tx.height : -1,
+        outputs: (tx.vout ?? []).map((o: { valueZat: number; scriptPubKey: { hex: string; addresses?: string[] } }) => ({
+          recipient: o.scriptPubKey?.addresses?.[0],
+          value: Number(o.valueZat),
+          scriptHex: o.scriptPubKey?.hex ?? ''
+        }))
+      }
+    },
+    rawTx: async hash => (await askJson(`${api}/transactions/${hash}/raw`))?.data?.hex ?? null,
+    broadcast: async hex => {
+      const answer = await askJson(`${api}/transactions/broadcast`, { method: 'POST', body: JSON.stringify({ rawTx: hex }), headers: { 'content-type': 'application/json' } })
+      return txid(answer?.data?.txid, api)
+    }
+  }
+}
+
 // Fulcrum: the Electrum protocol over WebSocket, the server kind src/lib/bch.ts checks BCH with. No CDN
 // bot filter sits in front of it, unlike Trezor's Blockbook, which answers the deployed site with a
 // Cloudflare block page. Transactions only: Bitcoin Cash has no address lookups here (cashaddr scripts
@@ -356,7 +385,7 @@ export const UTXO_CHAINS: Record<string, { network?: Network; explorers: Explore
     return { explorers: [...ordered(BridgeConfig.electrumUrls).slice(0, 4).map(fulcrum), blockbook('https://bch1.trezor.io')] }
   },
   dash: { explorers: [blockCypher('dash'), blockbook('https://dash1.trezor.io')] },
-  zcash: { explorers: [blockchair('zcash'), blockbook('https://zec1.trezor.io')] }
+  zcash: { explorers: [blockchair('zcash'), zecblock(), blockbook('https://zec1.trezor.io')] }
 }
 
 async function firstAnswer<T>(explorers: Explorer[], run: (explorer: Explorer) => Promise<T | null>): Promise<T | null> {
